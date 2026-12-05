@@ -89,7 +89,7 @@ runs:
   steps:
     - name: Set up Cloudsmith CLI
       if: inputs.dry_run != 'true'
-      uses: cloudsmith-io/cloudsmith-cli-action@43ad6309c0e532af72d816fb256fa2f3161f765a  # v3.3.1
+      uses: cloudsmith-io/cloudsmith-cli-action@3efe6b9471642fbe111d3dd158894310b3457e56  # v3.4.1
       with:
         api-host: ${{ inputs.api_host }}
         api-key: ${{ inputs.api_key }}
