@@ -14,7 +14,8 @@ This action fetches repositories from an organization or user and runs various v
 
 ### Token Requirements
 
-This action works with the default `GITHUB_TOKEN` **only for public repositories in the current organization**.
+Use `forkPrApproval: disabled` with the default `GITHUB_TOKEN` to audit public repositories in the
+current organization.
 For full functionality, especially when auditing:
 - Private repositories
 - Repositories in a different organization
@@ -25,8 +26,8 @@ You will need a **Personal Access Token (PAT)** with the following scopes:
 - `read:org` (for organization repositories)
 
 When `forkPrApproval` is enabled, classic tokens also need `repo` for public repositories.
-Fine-grained tokens and GitHub App tokens need repository Administration read access for `audit`
-or write access for `enforce`. The token must cover all repositories checked by the action.
+Fine-grained tokens and GitHub App tokens need repository Administration read access for auditing
+or write access with `enforceForkPrApproval: true`. The token must cover all repositories checked by the action.
 
 ## 🚀 Basic Usage
 
@@ -59,8 +60,9 @@ steps:
 | checkSecurity         | Check if SECURITY policy exists.                                                | `true`     | `false`  |
 | checkSettings         | Run the repository settings validation check.                                   | `true`     | `false`  |
 | checkSponsors         | Check if sponsors are activated (FUNDING.yml exists).                           | `true`     | `false`  |
+| enforceForkPrApproval | Apply and verify the expected fork PR approval policy.                          | `false`    | `false`  |
 | excludedRepos         | Comma-separated list of repository names to exclude from the audit.             |            | `false`  |
-| forkPrApproval        | Require external contributor workflow approval. Options: `disabled`, `audit`, `enforce`. | `disabled` | `false` |
+| forkPrApproval        | Expected fork PR approval policy. Use `disabled` to skip the check.             | `all_external_contributors` | `false` |
 | githubOrg             | GitHub organization or user to audit. Defaults to current repo owner.           |            | `false`  |
 | includeArchived       | Include archived repositories in the audit.                                     | `false`    | `false`  |
 | includeForked         | Include forked repositories in the audit.                                       | `true`     | `false`  |
@@ -92,9 +94,15 @@ repositories that do have descriptions.
 
 ### Fork Pull Request Workflow Approvals
 
-Set `forkPrApproval: audit` to report active public repositories where **Require approval for all external
-contributors** is missing. Set `forkPrApproval: enforce` to correct drift and verify the saved policy.
-The check respects repository exclusions and the `includeForked` option.
+The action checks active public repositories for the policy selected with `forkPrApproval`.
+
+- `all_external_contributors` (default) requires approval for all external contributors.
+- `first_time_contributors` requires approval for first-time contributors.
+- `first_time_contributors_new_to_github` requires approval for first-time contributors who are new to GitHub.
+- `disabled` skips this check.
+
+Enable `enforceForkPrApproval` to update repositories that differ from the selected policy and verify the saved
+value. The check respects repository exclusions and the `includeForked` option.
 
 ### Merge Types
 

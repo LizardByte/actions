@@ -3,6 +3,7 @@
     "runs-on": "ubuntu-latest",
     "with": {
       "allowEmptyDescription": true,
+      "forkPrApproval": "disabled",
       "orgDiscussionsRepo": "community",
       "token": "${ secrets.GH_BOT_TOKEN }"
     }

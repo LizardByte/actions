@@ -206,9 +206,9 @@ async function runAudit(core, repos, checkName, validationFn, icon = '❌') {
 }
 
 const forkPrApprovalRoute = '/repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval';
-const requiredForkPrApproval = 'all_external_contributors';
+const defaultForkPrApproval = 'all_external_contributors';
 const forkPrApprovalPolicies = new Set([
-  'first_time_contributors_new_to_github', 'first_time_contributors', requiredForkPrApproval
+  'first_time_contributors_new_to_github', 'first_time_contributors', defaultForkPrApproval
 ]);
 
 async function readForkPrApproval(github, options) {
@@ -218,7 +218,7 @@ async function readForkPrApproval(github, options) {
   return policy;
 }
 
-async function validateForkPrApproval(github, owner, repo, mode) {
+async function validateForkPrApproval(github, owner, repo, expectedPolicy, enforce) {
   const options = {
     owner,
     repo: repo.name,
@@ -228,12 +228,12 @@ async function validateForkPrApproval(github, owner, repo, mode) {
 
   try {
     const current = await readForkPrApproval(github, options);
-    if (current === requiredForkPrApproval) return [];
-    if (mode === 'audit') return [`Expected ${requiredForkPrApproval}, found ${current}`];
+    if (current === expectedPolicy) return [];
+    if (!enforce) return [`Expected ${expectedPolicy}, found ${current}`];
 
-    await github.request(`PUT ${forkPrApprovalRoute}`, { ...options, approval_policy: requiredForkPrApproval });
+    await github.request(`PUT ${forkPrApprovalRoute}`, { ...options, approval_policy: expectedPolicy });
     const saved = await readForkPrApproval(github, options);
-    if (saved !== requiredForkPrApproval) return [`Expected ${requiredForkPrApproval} after update, found ${saved}`];
+    if (saved !== expectedPolicy) return [`Expected ${expectedPolicy} after update, found ${saved}`];
 
     console.log(`Updated ${owner}/${repo.name} from ${current} to ${saved}`);
     return [];
@@ -553,11 +553,12 @@ async function auditRepositories({ github, context, core }) {
     .split(',')
     .map(repo => repo.trim())
     .filter(repo => repo.length > 0);
-  const forkPrApproval = (process.env.INPUT_FORK_PR_APPROVAL || 'disabled').toLowerCase();
-  if (!['disabled', 'audit', 'enforce'].includes(forkPrApproval)) {
-    core.setFailed('forkPrApproval must be disabled, audit, or enforce');
+  const forkPrApproval = (process.env.INPUT_FORK_PR_APPROVAL || defaultForkPrApproval).toLowerCase();
+  if (forkPrApproval !== 'disabled' && !forkPrApprovalPolicies.has(forkPrApproval)) {
+    core.setFailed(`forkPrApproval must be one of: disabled, ${[...forkPrApprovalPolicies].join(', ')}`);
     return;
   }
+  const enforceForkPrApproval = process.env.INPUT_ENFORCE_FORK_PR_APPROVAL?.toLowerCase() === 'true';
   const checkDescription = process.env.INPUT_CHECK_DESCRIPTION.toLowerCase() === 'true';
   const allowEmptyDescription = process.env.INPUT_ALLOW_EMPTY_DESCRIPTION.toLowerCase() === 'true';
   const checkSettings = process.env.INPUT_CHECK_SETTINGS.toLowerCase() === 'true';
@@ -585,7 +586,7 @@ async function auditRepositories({ github, context, core }) {
     if (forkPrApproval !== 'disabled') {
       const activePublicRepos = discovered.filter(repo => !repo.archived && repo.visibility === 'public');
       await runAudit(core, activePublicRepos, 'Fork Pull Request Approval',
-        repo => validateForkPrApproval(github, githubOrg, repo, forkPrApproval));
+        repo => validateForkPrApproval(github, githubOrg, repo, forkPrApproval, enforceForkPrApproval));
     }
     repositories = await fetchDetailedRepositories(github, githubOrg, discovered);
   } catch (error) {

@@ -148,6 +148,7 @@ beforeEach(() => {
   process.env.INPUT_INCLUDE_PRIVATE = 'false';
   process.env.INPUT_EXCLUDED_REPOS = '';
   process.env.INPUT_FORK_PR_APPROVAL = 'disabled';
+  process.env.INPUT_ENFORCE_FORK_PR_APPROVAL = 'false';
   process.env.INPUT_CHECK_DESCRIPTION = 'true';
   process.env.INPUT_ALLOW_EMPTY_DESCRIPTION = 'false';
   process.env.INPUT_CHECK_SETTINGS = 'false';
@@ -246,8 +247,7 @@ describe('Audit Repositories', () => {
       process.env.INPUT_GITHUB_ORG = 'project-org';
     });
 
-    test('defaults to the existing audit without requesting approval settings', async () => {
-      delete process.env.INPUT_FORK_PR_APPROVAL;
+    test('can skip the approval check', async () => {
       setupStandardMocks();
 
       await expectAuditSuccess('Description');
@@ -255,8 +255,9 @@ describe('Audit Repositories', () => {
       expect(mockGithub.request).not.toHaveBeenCalled();
     });
 
-    test('reports a weaker policy without writing it in audit mode', async () => {
-      process.env.INPUT_FORK_PR_APPROVAL = 'audit';
+    test('defaults to auditing the all-external-contributors policy without writing it', async () => {
+      delete process.env.INPUT_FORK_PR_APPROVAL;
+      delete process.env.INPUT_ENFORCE_FORK_PR_APPROVAL;
       setupStandardMocks();
       mockGithub.request.mockResolvedValue({ data: { approval_policy: weakerPolicy } });
 
@@ -268,8 +269,34 @@ describe('Audit Repositories', () => {
       }));
     });
 
+    test.each([weakerPolicy, 'first_time_contributors_new_to_github'])('enforces the selected policy %s', async policy => {
+      process.env.INPUT_FORK_PR_APPROVAL = policy;
+      process.env.INPUT_ENFORCE_FORK_PR_APPROVAL = 'true';
+      setupStandardMocks();
+      mockGithub.request
+        .mockResolvedValueOnce({ data: { approval_policy: desiredPolicy } })
+        .mockResolvedValueOnce({ status: 204 })
+        .mockResolvedValueOnce({ data: { approval_policy: policy } });
+
+      await expectAuditSuccess('Fork Pull Request Approval');
+
+      expect(mockGithub.request).toHaveBeenNthCalledWith(2, `PUT ${policyRoute}`, expect.objectContaining({
+        owner: 'project-org', repo: 'repo1', approval_policy: policy
+      }));
+    });
+
+    test('rejects an unsupported approval policy before discovering repositories', async () => {
+      process.env.INPUT_FORK_PR_APPROVAL = 'unsupported';
+
+      await auditRepositories({ github: mockGithub, context: mockContext, core: mockCore });
+
+      expect(mockCore.setFailed).toHaveBeenCalledWith(expect.stringContaining('forkPrApproval must be one of:'));
+      expect(mockGithub.paginate).not.toHaveBeenCalled();
+    });
+
     test('corrects and verifies only drifted active public repositories', async () => {
-      process.env.INPUT_FORK_PR_APPROVAL = 'enforce';
+      process.env.INPUT_FORK_PR_APPROVAL = desiredPolicy;
+      process.env.INPUT_ENFORCE_FORK_PR_APPROVAL = 'true';
       process.env.INPUT_INCLUDE_ARCHIVED = 'true';
       process.env.INPUT_INCLUDE_PRIVATE = 'true';
       process.env.INPUT_INCLUDE_FORKED = 'true';
@@ -300,7 +327,8 @@ describe('Audit Repositories', () => {
     });
 
     test('fails inaccessible and unverified policies and continues with the remaining repositories', async () => {
-      process.env.INPUT_FORK_PR_APPROVAL = 'enforce';
+      process.env.INPUT_FORK_PR_APPROVAL = desiredPolicy;
+      process.env.INPUT_ENFORCE_FORK_PR_APPROVAL = 'true';
       setupFilteringMocks(['inaccessible', 'unchanged', 'compliant'].map(name => createRepoListItem({ name })));
       mockGithub.request
         .mockRejectedValueOnce(new Error('Forbidden'))
