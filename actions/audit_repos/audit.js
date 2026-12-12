@@ -1,3 +1,6 @@
+const { realpathSync } = require('node:fs');
+const { loadOrganizations } = require('../org_sync/config.js');
+
 /**
  * Repository auditing script for GitHub Actions
  * This script fetches all repositories in an organization and runs various audits on them.
@@ -211,6 +214,7 @@ async function runAudit(core, repos, checkName, validationFn, concurrency = maxC
 }
 
 const forkPrApprovalRoute = '/repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval';
+const preventRedirects = { fetch: (url, init) => fetch(url, { ...init, redirect: 'error' }) };
 const defaultForkPrApproval = 'all_external_contributors';
 const forkPrApprovalPolicies = new Set([
   'first_time_contributors_new_to_github', 'first_time_contributors', defaultForkPrApproval
@@ -228,7 +232,7 @@ async function validateForkPrApproval(github, owner, repo, expectedPolicy, enfor
     owner,
     repo: repo.name,
     // A repository transfer or rename can redirect the REST endpoint.
-    request: { fetch: (url, init) => fetch(url, { ...init, redirect: 'error' }) }
+    request: preventRedirects
   };
 
   try {
@@ -338,15 +342,12 @@ async function checkFundingExists(github, owner, repo) {
  * @param {Object} repo - Basic repository object
  * @param {Object} orgCommunityHealth - Organization-level community health files
  * @param {boolean} orgHasFunding - Whether org has FUNDING.yml
+ * @param {boolean} alreadyDetailed - Whether repo was retrieved individually
  * @returns {Promise<Object|null>} Detailed repository object or null if error
  */
-async function fetchRepositoryDetails(github, owner, repo, orgCommunityHealth, orgHasFunding) {
+async function fetchRepositoryDetails(github, owner, repo, orgCommunityHealth, orgHasFunding, alreadyDetailed) {
   try {
-    // Fetch full repository details
-    const { data: fullRepo } = await github.rest.repos.get({
-      owner: owner,
-      repo: repo.name
-    });
+    const fullRepo = alreadyDetailed ? repo : (await github.rest.repos.get({ owner, repo: repo.name })).data;
 
     // Fetch community health files
     let communityHealth = {
@@ -426,16 +427,42 @@ async function fetchRepositoryDetails(github, owner, repo, orgCommunityHealth, o
 }
 
 /**
- * Fetch all repositories from the organization or user
+ * List repositories from an organization or user
  * @param {Object} github - GitHub API object
  * @param {string} owner - Organization or username
- * @param {boolean} includeArchived - Include archived repositories
- * @param {boolean} includeForked - Include forked repositories
- * @param {boolean} includePrivate - Include private repositories
- * @param {Array} excludedRepos - List of repository names to exclude
  * @returns {Promise<Array>} Array of repository objects
  */
-async function fetchRepositories(github, owner, includeArchived, includeForked, includePrivate, excludedRepos) {
+async function listRepositories(github, owner) {
+  // Try to fetch as org first, fall back to user repos
+  try {
+    const opts = github.rest.repos.listForOrg.endpoint.merge({
+      org: owner,
+      per_page: 100
+    });
+    return await github.paginate(opts);
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+  console.log('Not an organization, trying as user...\n');
+  const options = github.rest.repos.listForUser.endpoint.merge({ username: owner, per_page: 100 });
+  return github.paginate(options);
+}
+
+/** Fetch exact repository targets without listing the owner's other repositories. */
+async function fetchNamedRepositories(github, owner, repositoryNames) {
+  return mapConcurrent(repositoryNames, maxConcurrentReads, async repo => {
+    const fullName = `${owner}/${repo}`;
+    try {
+      const { data } = await github.rest.repos.get({ owner, repo, request: preventRedirects });
+      if (data.full_name?.toLowerCase() !== fullName.toLowerCase()) throw new Error('Repository identity changed');
+      return data;
+    } catch (error) {
+      throw new Error(`${fullName}: ${error.message}`, { cause: error });
+    }
+  });
+}
+
+async function fetchRepositories(github, owner, repositoryNames, { includeArchived, includeForked, includePrivate, excludedRepos }) {
   console.log('=== Fetching Repositories ===\n');
   console.log(`Organization/User: ${owner}`);
   console.log(`Include Archived: ${includeArchived}`);
@@ -443,27 +470,9 @@ async function fetchRepositories(github, owner, includeArchived, includeForked, 
   console.log(`Include Private: ${includePrivate}`);
   console.log(`Excluded Repos: ${excludedRepos.length > 0 ? excludedRepos.join(', ') : 'None'}\n`);
 
-  // Try to fetch as org first, fall back to user repos
-  let allRepos;
-  try {
-    const opts = github.rest.repos.listForOrg.endpoint.merge({
-      org: owner,
-      per_page: 100
-    });
-    allRepos = await github.paginate(opts);
-  } catch (error) {
-    if (error.status === 404) {
-      // Not an org, try as user
-      console.log(`Not an organization, trying as user...\n`);
-      const opts = github.rest.repos.listForUser.endpoint.merge({
-        username: owner,
-        per_page: 100
-      });
-      allRepos = await github.paginate(opts);
-    } else {
-      throw error;
-    }
-  }
+  const allRepos = repositoryNames
+    ? await fetchNamedRepositories(github, owner, repositoryNames)
+    : await listRepositories(github, owner);
 
   // Apply filters
   let repos = allRepos;
@@ -492,7 +501,7 @@ async function fetchRepositories(github, owner, includeArchived, includeForked, 
   return repos;
 }
 
-async function fetchDetailedRepositories(github, owner, repos) {
+async function fetchDetailedRepositories(github, owner, repos, alreadyDetailed) {
   // Check if org-level .github repo exists with FUNDING.yml
   const orgHasFunding = await checkFundingExists(github, owner, '.github');
   if (orgHasFunding) {
@@ -537,7 +546,7 @@ async function fetchDetailedRepositories(github, owner, repos) {
   console.log('Fetching detailed repository information...\n');
   const detailedRepos = await Promise.all(
     repos.map(async (repo) => {
-      return fetchRepositoryDetails(github, owner, repo, orgCommunityHealth, orgHasFunding);
+      return fetchRepositoryDetails(github, owner, repo, orgCommunityHealth, orgHasFunding, alreadyDetailed);
     })
   );
 
@@ -545,12 +554,8 @@ async function fetchDetailedRepositories(github, owner, repos) {
   return detailedRepos.filter(repo => repo !== null);
 }
 
-/**
- * Main audit function
- */
-async function auditRepositories({ github, context, core }) {
-  // Parse inputs
-  const githubOrg = process.env.INPUT_GITHUB_ORG || context.repo.owner;
+/** Run all enabled checks for one owner. */
+async function auditOwner(github, core, { owner: githubOrg, repositoryNames }, forkPrApproval) {
   const includeArchived = process.env.INPUT_INCLUDE_ARCHIVED.toLowerCase() === 'true';
   const includeForked = process.env.INPUT_INCLUDE_FORKED.toLowerCase() === 'true';
   const includePrivate = process.env.INPUT_INCLUDE_PRIVATE.toLowerCase() === 'true';
@@ -558,11 +563,6 @@ async function auditRepositories({ github, context, core }) {
     .split(',')
     .map(repo => repo.trim())
     .filter(repo => repo.length > 0);
-  const forkPrApproval = (process.env.INPUT_FORK_PR_APPROVAL || defaultForkPrApproval).toLowerCase();
-  if (forkPrApproval !== 'disabled' && !forkPrApprovalPolicies.has(forkPrApproval)) {
-    core.setFailed(`forkPrApproval must be one of: disabled, ${[...forkPrApprovalPolicies].join(', ')}`);
-    return;
-  }
   const enforceForkPrApproval = process.env.INPUT_ENFORCE_FORK_PR_APPROVAL?.toLowerCase() === 'true';
   const checkDescription = process.env.INPUT_CHECK_DESCRIPTION.toLowerCase() === 'true';
   const allowEmptyDescription = process.env.INPUT_ALLOW_EMPTY_DESCRIPTION.toLowerCase() === 'true';
@@ -573,6 +573,9 @@ async function auditRepositories({ github, context, core }) {
   const allowRebaseMerge = process.env.INPUT_ALLOW_REBASE_MERGE.toLowerCase();
   const checkDiscussions = process.env.INPUT_CHECK_DISCUSSIONS.toLowerCase();
   const orgDiscussionsRepo = process.env.INPUT_ORG_DISCUSSIONS_REPO || '.github';
+  const [discussionsOwner, discussionsRepo] = orgDiscussionsRepo.includes('/')
+    ? orgDiscussionsRepo.split('/')
+    : [githubOrg, orgDiscussionsRepo];
   const checkCommunityFiles = process.env.INPUT_CHECK_COMMUNITY_FILES.toLowerCase() === 'true';
   const checkReadme = process.env.INPUT_CHECK_README.toLowerCase() === 'true';
   const checkLicense = process.env.INPUT_CHECK_LICENSE.toLowerCase() === 'true';
@@ -587,16 +590,18 @@ async function auditRepositories({ github, context, core }) {
   // Fetch repositories
   let repositories;
   try {
-    const discovered = await fetchRepositories(github, githubOrg, includeArchived, includeForked, includePrivate, excludedRepos);
+    const discovered = await fetchRepositories(github, githubOrg, repositoryNames, {
+      includeArchived, includeForked, includePrivate, excludedRepos
+    });
     if (forkPrApproval !== 'disabled') {
       const activePublicRepos = discovered.filter(repo => !repo.archived && repo.visibility === 'public');
       await runAudit(core, activePublicRepos, 'Fork Pull Request Approval',
         repo => validateForkPrApproval(github, githubOrg, repo, forkPrApproval, enforceForkPrApproval),
         enforceForkPrApproval ? 1 : maxConcurrentReads);
     }
-    repositories = await fetchDetailedRepositories(github, githubOrg, discovered);
+    repositories = await fetchDetailedRepositories(github, githubOrg, discovered, Boolean(repositoryNames));
   } catch (error) {
-    core.setFailed(`Failed to fetch repositories: ${error.message}`);
+    core.setFailed(`Failed to fetch repositories for ${githubOrg}: ${error.message}`);
     return;
   }
 
@@ -613,13 +618,73 @@ async function auditRepositories({ github, context, core }) {
     await runAudit(core, repositories, 'Merge Types', (repo) => validateMergeTypes(repo, allowMergeCommit, allowSquashMerge, allowRebaseMerge));
   }
 
-  if (checkDiscussions !== 'off') {
-    await runAudit(core, repositories, 'Discussions', (repo) => validateDiscussions(repo, checkDiscussions, orgDiscussionsRepo));
+  const checkOrgDiscussions = discussionsOwner.toLowerCase() === githubOrg.toLowerCase();
+  if (checkDiscussions === 'repo' || (checkDiscussions === 'org' && checkOrgDiscussions)) {
+    await runAudit(core, repositories, 'Discussions', repo => validateDiscussions(repo, checkDiscussions, discussionsRepo));
   }
 
   if (checkCommunityFiles) {
     await runAudit(core, repositories, 'Community Health Files', (repo) => validateCommunityFiles(repo, checkReadme, checkLicense, checkCodeOfConduct, checkContributing, checkSecurity, checkSponsors));
   }
+}
+
+function isQualifiedRepository(name) {
+  return /^[a-z\d][a-z\d-]*\/[\w.-]+$/i.test(name) && !['.', '..'].includes(name.split('/')[1]);
+}
+
+/** Resolve one audit scope and group exact repository targets by owner. */
+function resolveAuditTargets(env, defaultOwner) {
+  const githubOrg = env.INPUT_GITHUB_ORG?.trim();
+  const organizationsFile = env.INPUT_ORGANIZATIONS_FILE?.trim();
+  const repositories = env.INPUT_REPOSITORIES?.trim();
+  if ([githubOrg, organizationsFile, repositories].filter(Boolean).length > 1) {
+    throw new Error('Specify only one of githubOrg, organizationsFile, or repositories');
+  }
+  if (organizationsFile) {
+    const workspace = realpathSync(env.GITHUB_WORKSPACE || '.');
+    return loadOrganizations(workspace, organizationsFile).map(owner => ({ owner }));
+  }
+  if (!repositories) return [{ owner: githubOrg || defaultOwner }];
+
+  const owners = new Map();
+  const seen = new Set();
+  for (const value of repositories.split(',')) {
+    const fullName = value.trim();
+    if (!isQualifiedRepository(fullName)) throw new Error('repositories must be a comma-separated list of owner/repo names');
+    const key = fullName.toLowerCase();
+    if (seen.has(key)) throw new Error(`Duplicate repository: ${fullName}`);
+    seen.add(key);
+
+    const [owner, repo] = fullName.split('/');
+    const ownerKey = owner.toLowerCase();
+    if (!owners.has(ownerKey)) owners.set(ownerKey, { owner, repositoryNames: [] });
+    owners.get(ownerKey).repositoryNames.push(repo);
+  }
+  return [...owners.values()];
+}
+
+/** Resolve the configured scope and audit each owner independently. */
+async function auditRepositories({ github, context, core }) {
+  const forkPrApproval = (process.env.INPUT_FORK_PR_APPROVAL || defaultForkPrApproval).toLowerCase();
+  if (forkPrApproval !== 'disabled' && !forkPrApprovalPolicies.has(forkPrApproval)) {
+    core.setFailed(`forkPrApproval must be one of: disabled, ${[...forkPrApprovalPolicies].join(', ')}`);
+    return;
+  }
+  const orgDiscussionsRepo = process.env.INPUT_ORG_DISCUSSIONS_REPO;
+  if (orgDiscussionsRepo?.includes('/') && !isQualifiedRepository(orgDiscussionsRepo)) {
+    core.setFailed('orgDiscussionsRepo must be a repository name or owner/repo');
+    return;
+  }
+
+  let targets;
+  try {
+    targets = resolveAuditTargets(process.env, context.repo.owner);
+  } catch (error) {
+    core.setFailed(`Invalid audit scope: ${error.message}`);
+    return;
+  }
+  // Keep each owner's logs together and serialize policy writes across owners.
+  await mapConcurrent(targets, 1, target => auditOwner(github, core, target, forkPrApproval));
 }
 
 module.exports = auditRepositories;

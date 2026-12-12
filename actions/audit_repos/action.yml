@@ -1,6 +1,6 @@
 ---
 name: "Audit Repos"
-description: "A reusable action to audit repositories in an organization."
+description: "A reusable action to audit GitHub repositories across accounts."
 author: "LizardByte"
 
 branding:
@@ -97,9 +97,17 @@ inputs:
     required: false
     default: 'false'
   orgDiscussionsRepo:
-    description: 'Repository name allowed to have discussions when using org-wide discussions (checkDiscussions=org).'
+    description: 'Discussions repository. Use owner/repo to scope the org-wide discussions audit to one owner.'
     required: false
     default: '.github'
+  organizationsFile:
+    description: 'Path to a JSON array of organizations in the checked-out workflow repository.'
+    required: false
+    default: ''
+  repositories:
+    description: 'Comma-separated list of exact owner/repo targets.'
+    required: false
+    default: ''
   token:
     description: 'GitHub Token with permissions to read organization repositories.'
     required: true
@@ -110,6 +118,8 @@ runs:
     - name: Run repository audits
       env:
         INPUT_GITHUB_ORG: ${{ inputs.githubOrg }}
+        INPUT_ORGANIZATIONS_FILE: ${{ inputs.organizationsFile }}
+        INPUT_REPOSITORIES: ${{ inputs.repositories }}
         INPUT_INCLUDE_ARCHIVED: ${{ inputs.includeArchived }}
         INPUT_INCLUDE_FORKED: ${{ inputs.includeForked }}
         INPUT_INCLUDE_PRIVATE: ${{ inputs.includePrivate }}

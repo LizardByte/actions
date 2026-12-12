@@ -1,8 +1,8 @@
 # audit_repos
 
-A reusable action to audit repositories in an organization or user account.
+A reusable action to audit GitHub repositories across organizations and user accounts.
 
-This action fetches repositories from an organization or user and runs various validation checks on them, including:
+The action runs these checks for each repository in its audit scope:
 - Repository descriptions (existence, format, length)
 - Repository settings (issues enabled, etc.)
 - Merge types (merge commits, squash, rebase)
@@ -41,6 +41,42 @@ steps:
       token: ${{ secrets.GH_TOKEN }}
 ```
 
+## Repository selection
+
+The audit defaults to the workflow repository's owner. Set one scope input to change the targets:
+
+- `githubOrg` lists the repositories for one organization or user.
+- `organizationsFile` reads a JSON array of organization names from the checked-out workflow repository
+  and lists repositories for every organization. It accepts the same registry as `org_sync`.
+- `repositories` takes a comma-separated list of exact `owner/repo` targets, for example
+  `LizardByte/actions, Themerr/.github`.
+
+Repository inclusion and exclusion inputs apply to all three scopes.
+
+To use the shared organization registry from an organization's `.github` repository, check out the
+repository before invoking the action:
+
+```yaml
+steps:
+  - uses: actions/checkout@v7
+    with:
+      persist-credentials: false
+  - uses: LizardByte/actions/actions/audit_repos@master
+    with:
+      organizationsFile: organizations.json
+      token: ${{ secrets.GH_TOKEN }}
+```
+
+To audit exact repositories, pass the qualified names directly:
+
+```yaml
+steps:
+  - uses: LizardByte/actions/actions/audit_repos@master
+    with:
+      repositories: LizardByte/actions, Themerr/.github
+      token: ${{ secrets.GH_TOKEN }}
+```
+
 ## 📥 Inputs
 
 | Name                  | Description                                                                     | Default    | Required |
@@ -67,7 +103,9 @@ steps:
 | includeArchived       | Include archived repositories in the audit.                                     | `false`    | `false`  |
 | includeForked         | Include forked repositories in the audit.                                       | `true`     | `false`  |
 | includePrivate        | Include private repositories in the audit.                                      | `false`    | `false`  |
-| orgDiscussionsRepo    | Repository name allowed to have discussions when using org-wide discussions.    | `.github`  | `false`  |
+| orgDiscussionsRepo    | Discussions repository. Use `owner/repo` to scope the org check to that owner.  | `.github`  | `false`  |
+| organizationsFile    | Path to a JSON array of organization names in the checked-out repository.       |            | `false`  |
+| repositories         | Comma-separated list of exact `owner/repo` targets.                             |            | `false`  |
 | token                 | GitHub Token with permissions to read organization repositories.                |            | `true`   |
 
 ## 📤 Outputs
@@ -126,6 +164,7 @@ Validates discussions configuration:
 > [!NOTE]
 > When using org-wide discussions, the repository specified in `orgDiscussionsRepo` will be allowed to have
 > discussions even if org-wide discussions are enforced.
+> Use a qualified `owner/repo` name to apply the org-wide discussions check to that owner only.
 
 ### Community Health Files
 
