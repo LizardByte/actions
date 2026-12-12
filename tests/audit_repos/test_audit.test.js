@@ -269,6 +269,37 @@ describe('Audit Repositories', () => {
       }));
     });
 
+    test('rejects redirected approval requests before making any policy changes', async () => {
+      process.env.INPUT_FORK_PR_APPROVAL = desiredPolicy;
+      process.env.INPUT_ENFORCE_FORK_PR_APPROVAL = 'true';
+      setupStandardMocks();
+      const url = 'https://api.github.com/repos/project-org/repo1/actions/permissions/fork-pr-contributor-approval';
+      const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Unexpected redirect'));
+      mockGithub.request.mockImplementation((_route, { request }) =>
+        request.fetch(url, { method: 'GET', redirect: 'follow' }));
+
+      try {
+        await expectAuditFailure('Could not verify fork pull request approvals: Unexpected redirect');
+
+        expect(fetchSpy).toHaveBeenCalledWith(url, { method: 'GET', redirect: 'error' });
+        expect(mockGithub.request).toHaveBeenCalledTimes(1);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    test('reports an unknown approval policy before making any policy changes', async () => {
+      process.env.INPUT_FORK_PR_APPROVAL = desiredPolicy;
+      process.env.INPUT_ENFORCE_FORK_PR_APPROVAL = 'true';
+      setupStandardMocks();
+      mockGithub.request.mockResolvedValue({ data: { approval_policy: 'unexpected_policy' } });
+
+      await expectAuditFailure('GitHub returned an unknown approval policy');
+
+      expect(mockGithub.request).toHaveBeenCalledTimes(1);
+      expect(mockGithub.request).toHaveBeenCalledWith(`GET ${policyRoute}`, expect.any(Object));
+    });
+
     test.each([weakerPolicy, 'first_time_contributors_new_to_github'])('enforces the selected policy %s', async policy => {
       process.env.INPUT_FORK_PR_APPROVAL = policy;
       process.env.INPUT_ENFORCE_FORK_PR_APPROVAL = 'true';
