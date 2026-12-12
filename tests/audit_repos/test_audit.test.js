@@ -3,6 +3,10 @@
  * @jest-environment node
  */
 
+import { mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import {
   jest,
   describe,
@@ -143,6 +147,8 @@ beforeEach(() => {
 
   // Set default environment variables
   process.env.INPUT_GITHUB_ORG = 'test-org';
+  delete process.env.INPUT_ORGANIZATIONS_FILE;
+  delete process.env.INPUT_REPOSITORIES;
   process.env.INPUT_INCLUDE_ARCHIVED = 'false';
   process.env.INPUT_INCLUDE_FORKED = 'false';
   process.env.INPUT_INCLUDE_PRIVATE = 'false';
@@ -556,6 +562,98 @@ describe('Audit Repositories', () => {
 
       await auditRepositories({ github: mockGithub, context: mockContext, core: mockCore });
       expect(mockGithub.rest.repos.get).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Audit scope selection', () => {
+    beforeEach(() => {
+      delete process.env.INPUT_GITHUB_ORG;
+    });
+
+    test('uses the checkout registry and scopes org discussions to the configured owner', async () => {
+      const savedWorkspace = process.env.GITHUB_WORKSPACE;
+      const directory = mkdtempSync(join(tmpdir(), 'audit-registries-'));
+      const registry = join(directory, 'organizations.json');
+      try {
+        writeFileSync(registry, JSON.stringify(['Source', 'Project']));
+        process.env.GITHUB_WORKSPACE = directory;
+        process.env.INPUT_ORGANIZATIONS_FILE = 'organizations.json';
+        process.env.INPUT_CHECK_DISCUSSIONS = 'org';
+        process.env.INPUT_ORG_DISCUSSIONS_REPO = 'Source/community';
+        setupStandardMocks();
+        mockGithub.rest.repos.listForOrg.endpoint.merge.mockImplementation(options => options);
+        mockGithub.paginate
+          .mockResolvedValueOnce([createRepoListItem({ name: 'community' })])
+          .mockResolvedValueOnce([createRepoListItem({ name: 'support' })]);
+        mockGithub.rest.repos.get.mockImplementation(async ({ repo }) => ({
+          data: createRepoData({ name: repo, has_discussions: true })
+        }));
+
+        await expectAuditSuccess('Discussions');
+
+        expect(mockGithub.paginate.mock.calls).toEqual([[{ org: 'Source', per_page: 100 }],
+          [{ org: 'Project', per_page: 100 }]]);
+        expect(mockGithub.rest.repos.get.mock.calls).toEqual([[{ owner: 'Source', repo: 'community' }],
+          [{ owner: 'Project', repo: 'support' }]]);
+      } finally {
+        if (savedWorkspace === undefined) delete process.env.GITHUB_WORKSPACE;
+        else process.env.GITHUB_WORKSPACE = savedWorkspace;
+        rmSync(registry, { force: true });
+        rmdirSync(directory);
+      }
+    });
+
+    test('fetches only exact targets and applies repository filters using their metadata', async () => {
+      process.env.INPUT_REPOSITORIES = 'Source/shared, source/archived, Project/shared';
+      setupStandardMocks();
+      mockGithub.rest.repos.get.mockImplementation(async ({ owner, repo }) => ({
+        data: createRepoData({
+          ...createRepoListItem({ name: repo, archived: repo === 'archived' }),
+          full_name: `${owner}/${repo}`
+        })
+      }));
+
+      await expectAuditSuccess('Description');
+
+      expect(mockGithub.paginate).not.toHaveBeenCalled();
+      expect(mockGithub.rest.repos.get.mock.calls.map(([{ owner, repo }]) => [owner, repo])).toEqual([
+        ['Source', 'shared'], ['Source', 'archived'], ['Project', 'shared']
+      ]);
+      expect(consoleOutput.filter(line => line === '✅ shared')).toHaveLength(2);
+      expect(consoleOutput).not.toContain('✅ archived');
+    });
+
+    test('reports a missing exact target and continues with the other owners', async () => {
+      process.env.INPUT_REPOSITORIES = 'Source/missing, Project/available';
+      setupStandardMocks();
+      mockGithub.rest.repos.get
+        .mockRejectedValueOnce(new Error('Not Found'))
+        .mockResolvedValueOnce({ data: createRepoData({ name: 'available', full_name: 'Project/available' }) });
+
+      await auditRepositories({ github: mockGithub, context: mockContext, core: mockCore });
+
+      expect(mockCore.setFailed).toHaveBeenCalledWith('Failed to fetch repositories for Source: Source/missing: Not Found');
+      expect(consoleOutput).toContain('✅ available');
+    });
+
+    test('rejects ambiguous scopes before making API calls', async () => {
+      process.env.INPUT_GITHUB_ORG = 'Source';
+      process.env.INPUT_REPOSITORIES = 'Project/shared';
+
+      await auditRepositories({ github: mockGithub, context: mockContext, core: mockCore });
+
+      expect(mockCore.setFailed).toHaveBeenCalledWith(expect.stringContaining('Specify only one of'));
+      expect(mockGithub.paginate).not.toHaveBeenCalled();
+      expect(mockGithub.rest.repos.get).not.toHaveBeenCalled();
+    });
+
+    test.each(['unqualified', 'Source/..', 'Source/shared, source/Shared'])('rejects invalid target list %s', async value => {
+      process.env.INPUT_REPOSITORIES = value;
+
+      await auditRepositories({ github: mockGithub, context: mockContext, core: mockCore });
+
+      expect(mockCore.setFailed).toHaveBeenCalledWith(expect.stringContaining('Invalid audit scope'));
+      expect(mockGithub.rest.repos.get).not.toHaveBeenCalled();
     });
   });
 
