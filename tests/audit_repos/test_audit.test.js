@@ -636,6 +636,49 @@ describe('Audit Repositories', () => {
       expect(consoleOutput).toContain('✅ available');
     });
 
+    test('rejects an exact target whose identity has changed', async () => {
+      process.env.INPUT_REPOSITORIES = 'Source/shared';
+      process.env.INPUT_FORK_PR_APPROVAL = 'all_external_contributors';
+      process.env.INPUT_ENFORCE_FORK_PR_APPROVAL = 'true';
+      setupStandardMocks();
+      mockGithub.rest.repos.get.mockResolvedValueOnce({
+        data: createRepoData({ name: 'shared', full_name: 'Other/shared' })
+      });
+
+      await auditRepositories({ github: mockGithub, context: mockContext, core: mockCore });
+
+      expect(mockCore.setFailed).toHaveBeenCalledWith(
+        'Failed to fetch repositories for Source: Source/shared: Repository identity changed');
+      expect(mockGithub.request).not.toHaveBeenCalled();
+    });
+
+    test('reports a missing registry when the workspace is unset', async () => {
+      const savedWorkspace = process.env.GITHUB_WORKSPACE;
+      delete process.env.GITHUB_WORKSPACE;
+      process.env.INPUT_ORGANIZATIONS_FILE = '__missing_audit_registry__.json';
+
+      try {
+        await auditRepositories({ github: mockGithub, context: mockContext, core: mockCore });
+
+        expect(mockCore.setFailed).toHaveBeenCalledWith(expect.stringMatching(/Invalid audit scope:.*ENOENT/));
+        expect(mockGithub.paginate).not.toHaveBeenCalled();
+      } finally {
+        if (savedWorkspace !== undefined) process.env.GITHUB_WORKSPACE = savedWorkspace;
+      }
+    });
+
+    test('rejects an invalid qualified Discussions repository before discovery', async () => {
+      process.env.INPUT_CHECK_DISCUSSIONS = 'org';
+      process.env.INPUT_ORG_DISCUSSIONS_REPO = 'Source/../community';
+      process.env.INPUT_REPOSITORIES = 'Source/shared';
+
+      await auditRepositories({ github: mockGithub, context: mockContext, core: mockCore });
+
+      expect(mockCore.setFailed).toHaveBeenCalledWith('orgDiscussionsRepo must be a repository name or owner/repo');
+      expect(mockGithub.paginate).not.toHaveBeenCalled();
+      expect(mockGithub.rest.repos.get).not.toHaveBeenCalled();
+    });
+
     test('rejects ambiguous scopes before making API calls', async () => {
       process.env.INPUT_GITHUB_ORG = 'Source';
       process.env.INPUT_REPOSITORIES = 'Project/shared';
