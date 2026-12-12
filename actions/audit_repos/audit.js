@@ -180,16 +180,16 @@ function reportFailures(core, checkName, failures, icon = '❌') {
  * @param {Object} core - GitHub Actions core object
  * @param {Array} repos - Array of repository objects
  * @param {string} checkName - Name of the check being performed
- * @param {Function} validationFn - Function that takes a repo and returns an array of issues
+ * @param {Function} validationFn - Function that returns issues or a promise of issues for a repository
  * @param {string} icon - Icon to display for failures (default: '❌')
  */
-function runAudit(core, repos, checkName, validationFn, icon = '❌') {
+async function runAudit(core, repos, checkName, validationFn, icon = '❌') {
   const failures = [];
 
   console.log(`=== Checking ${checkName} ===\n`);
 
   for (const repo of repos) {
-    const issues = validationFn(repo);
+    const issues = await validationFn(repo);
 
     if (issues.length > 0) {
       failures.push({
@@ -203,6 +203,43 @@ function runAudit(core, repos, checkName, validationFn, icon = '❌') {
   }
 
   reportFailures(core, checkName, failures, icon);
+}
+
+const forkPrApprovalRoute = '/repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval';
+const requiredForkPrApproval = 'all_external_contributors';
+const forkPrApprovalPolicies = new Set([
+  'first_time_contributors_new_to_github', 'first_time_contributors', requiredForkPrApproval
+]);
+
+async function readForkPrApproval(github, options) {
+  const { data } = await github.request(`GET ${forkPrApprovalRoute}`, options);
+  const policy = data?.approval_policy;
+  if (!forkPrApprovalPolicies.has(policy)) throw new Error('GitHub returned an unknown approval policy');
+  return policy;
+}
+
+async function validateForkPrApproval(github, owner, repo, mode) {
+  const options = {
+    owner,
+    repo: repo.name,
+    // A repository transfer or rename can redirect the REST endpoint.
+    request: { fetch: (url, init) => fetch(url, { ...init, redirect: 'error' }) }
+  };
+
+  try {
+    const current = await readForkPrApproval(github, options);
+    if (current === requiredForkPrApproval) return [];
+    if (mode === 'audit') return [`Expected ${requiredForkPrApproval}, found ${current}`];
+
+    await github.request(`PUT ${forkPrApprovalRoute}`, { ...options, approval_policy: requiredForkPrApproval });
+    const saved = await readForkPrApproval(github, options);
+    if (saved !== requiredForkPrApproval) return [`Expected ${requiredForkPrApproval} after update, found ${saved}`];
+
+    console.log(`Updated ${owner}/${repo.name} from ${current} to ${saved}`);
+    return [];
+  } catch (error) {
+    return [`Could not verify fork pull request approvals: ${error.message}`];
+  }
 }
 
 /**
@@ -447,7 +484,10 @@ async function fetchRepositories(github, owner, includeArchived, includeForked, 
   }
 
   console.log(`Found ${repos.length} repositories to audit (${allRepos.length} total)\n`);
+  return repos;
+}
 
+async function fetchDetailedRepositories(github, owner, repos) {
   // Check if org-level .github repo exists with FUNDING.yml
   const orgHasFunding = await checkFundingExists(github, owner, '.github');
   if (orgHasFunding) {
@@ -497,9 +537,7 @@ async function fetchRepositories(github, owner, includeArchived, includeForked, 
   );
 
   // Filter out any repos that could not be fetched
-  repos = detailedRepos.filter(repo => repo !== null);
-
-  return repos;
+  return detailedRepos.filter(repo => repo !== null);
 }
 
 /**
@@ -515,6 +553,11 @@ async function auditRepositories({ github, context, core }) {
     .split(',')
     .map(repo => repo.trim())
     .filter(repo => repo.length > 0);
+  const forkPrApproval = (process.env.INPUT_FORK_PR_APPROVAL || 'disabled').toLowerCase();
+  if (!['disabled', 'audit', 'enforce'].includes(forkPrApproval)) {
+    core.setFailed('forkPrApproval must be disabled, audit, or enforce');
+    return;
+  }
   const checkDescription = process.env.INPUT_CHECK_DESCRIPTION.toLowerCase() === 'true';
   const allowEmptyDescription = process.env.INPUT_ALLOW_EMPTY_DESCRIPTION.toLowerCase() === 'true';
   const checkSettings = process.env.INPUT_CHECK_SETTINGS.toLowerCase() === 'true';
@@ -538,7 +581,13 @@ async function auditRepositories({ github, context, core }) {
   // Fetch repositories
   let repositories;
   try {
-    repositories = await fetchRepositories(github, githubOrg, includeArchived, includeForked, includePrivate, excludedRepos);
+    const discovered = await fetchRepositories(github, githubOrg, includeArchived, includeForked, includePrivate, excludedRepos);
+    if (forkPrApproval !== 'disabled') {
+      const activePublicRepos = discovered.filter(repo => !repo.archived && repo.visibility === 'public');
+      await runAudit(core, activePublicRepos, 'Fork Pull Request Approval',
+        repo => validateForkPrApproval(github, githubOrg, repo, forkPrApproval));
+    }
+    repositories = await fetchDetailedRepositories(github, githubOrg, discovered);
   } catch (error) {
     core.setFailed(`Failed to fetch repositories: ${error.message}`);
     return;
@@ -546,23 +595,23 @@ async function auditRepositories({ github, context, core }) {
 
   // Run audits
   if (checkDescription) {
-    runAudit(core, repositories, 'Description', (repo) => validateDescription(repo, allowEmptyDescription));
+    await runAudit(core, repositories, 'Description', (repo) => validateDescription(repo, allowEmptyDescription));
   }
 
   if (checkSettings) {
-    runAudit(core, repositories, 'Settings', validateSettings);
+    await runAudit(core, repositories, 'Settings', validateSettings);
   }
 
   if (checkMergeTypes) {
-    runAudit(core, repositories, 'Merge Types', (repo) => validateMergeTypes(repo, allowMergeCommit, allowSquashMerge, allowRebaseMerge));
+    await runAudit(core, repositories, 'Merge Types', (repo) => validateMergeTypes(repo, allowMergeCommit, allowSquashMerge, allowRebaseMerge));
   }
 
   if (checkDiscussions !== 'off') {
-    runAudit(core, repositories, 'Discussions', (repo) => validateDiscussions(repo, checkDiscussions, orgDiscussionsRepo));
+    await runAudit(core, repositories, 'Discussions', (repo) => validateDiscussions(repo, checkDiscussions, orgDiscussionsRepo));
   }
 
   if (checkCommunityFiles) {
-    runAudit(core, repositories, 'Community Health Files', (repo) => validateCommunityFiles(repo, checkReadme, checkLicense, checkCodeOfConduct, checkContributing, checkSecurity, checkSponsors));
+    await runAudit(core, repositories, 'Community Health Files', (repo) => validateCommunityFiles(repo, checkReadme, checkLicense, checkCodeOfConduct, checkContributing, checkSecurity, checkSponsors));
   }
 }
 

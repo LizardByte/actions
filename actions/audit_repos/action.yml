@@ -76,6 +76,10 @@ inputs:
     description: 'Comma-separated list of repository names to exclude from the audit.'
     required: false
     default: ''
+  forkPrApproval:
+    description: 'Fork PR approval for all external contributors. Options: disabled, audit, enforce.'
+    required: false
+    default: 'disabled'
   includeArchived:
     description: 'Include archived repositories in the audit.'
     required: false
@@ -106,6 +110,7 @@ runs:
         INPUT_INCLUDE_FORKED: ${{ inputs.includeForked }}
         INPUT_INCLUDE_PRIVATE: ${{ inputs.includePrivate }}
         INPUT_EXCLUDED_REPOS: ${{ inputs.excludedRepos }}
+        INPUT_FORK_PR_APPROVAL: ${{ inputs.forkPrApproval }}
         INPUT_CHECK_DESCRIPTION: ${{ inputs.checkDescription }}
         INPUT_ALLOW_EMPTY_DESCRIPTION: ${{ inputs.allowEmptyDescription }}
         INPUT_CHECK_SETTINGS: ${{ inputs.checkSettings }}

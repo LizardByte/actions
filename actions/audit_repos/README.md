@@ -8,6 +8,7 @@ This action fetches repositories from an organization or user and runs various v
 - Merge types (merge commits, squash, rebase)
 - Discussions configuration (org-wide vs. repo-specific)
 - Community health files (README, LICENSE, CODE_OF_CONDUCT, CONTRIBUTING, SECURITY, sponsors)
+- Fork pull request workflow approvals
 
 ## 🛠️ Prep Work
 
@@ -22,6 +23,10 @@ For full functionality, especially when auditing:
 You will need a **Personal Access Token (PAT)** with the following scopes:
 - `repo` (for private repositories)
 - `read:org` (for organization repositories)
+
+When `forkPrApproval` is enabled, classic tokens also need `repo` for public repositories.
+Fine-grained tokens and GitHub App tokens need repository Administration read access for `audit`
+or write access for `enforce`. The token must cover all repositories checked by the action.
 
 ## 🚀 Basic Usage
 
@@ -55,6 +60,7 @@ steps:
 | checkSettings         | Run the repository settings validation check.                                   | `true`     | `false`  |
 | checkSponsors         | Check if sponsors are activated (FUNDING.yml exists).                           | `true`     | `false`  |
 | excludedRepos         | Comma-separated list of repository names to exclude from the audit.             |            | `false`  |
+| forkPrApproval        | Require external contributor workflow approval. Options: `disabled`, `audit`, `enforce`. | `disabled` | `false` |
 | githubOrg             | GitHub organization or user to audit. Defaults to current repo owner.           |            | `false`  |
 | includeArchived       | Include archived repositories in the audit.                                     | `false`    | `false`  |
 | includeForked         | Include forked repositories in the audit.                                       | `true`     | `false`  |
@@ -83,6 +89,12 @@ repositories that do have descriptions.
 ### Repository Settings
 
 - Ensures issues are enabled
+
+### Fork Pull Request Workflow Approvals
+
+Set `forkPrApproval: audit` to report active public repositories where **Require approval for all external
+contributors** is missing. Set `forkPrApproval: enforce` to correct drift and verify the saved policy.
+The check respects repository exclusions and the `includeForked` option.
 
 ### Merge Types
 
