@@ -450,18 +450,16 @@ async function listRepositories(github, owner) {
 
 /** Fetch exact repository targets without listing the owner's other repositories. */
 async function fetchNamedRepositories(github, owner, repositoryNames) {
-  const repositories = [];
-  for (const repo of repositoryNames) {
+  return mapConcurrent(repositoryNames, maxConcurrentReads, async repo => {
     const fullName = `${owner}/${repo}`;
     try {
       const { data } = await github.rest.repos.get({ owner, repo, request: preventRedirects });
       if (data.full_name?.toLowerCase() !== fullName.toLowerCase()) throw new Error('Repository identity changed');
-      repositories.push(data);
+      return data;
     } catch (error) {
       throw new Error(`${fullName}: ${error.message}`, { cause: error });
     }
-  }
-  return repositories;
+  });
 }
 
 async function fetchRepositories(github, owner, repositoryNames, { includeArchived, includeForked, includePrivate, excludedRepos }) {
@@ -685,9 +683,8 @@ async function auditRepositories({ github, context, core }) {
     core.setFailed(`Invalid audit scope: ${error.message}`);
     return;
   }
-  for (const target of targets) {
-    await auditOwner(github, core, target, forkPrApproval);
-  }
+  // Keep each owner's logs together and serialize policy writes across owners.
+  await mapConcurrent(targets, 1, target => auditOwner(github, core, target, forkPrApproval));
 }
 
 module.exports = auditRepositories;
