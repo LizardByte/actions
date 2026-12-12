@@ -3,6 +3,10 @@
  * This script fetches all repositories in an organization and runs various audits on them.
  */
 
+const { mapConcurrent } = require('../org_sync/concurrency.js');
+
+const maxConcurrentReads = 3;
+
 /**
  * Validate repository description
  * @param {Object} repo - Repository object
@@ -181,16 +185,17 @@ function reportFailures(core, checkName, failures, icon = '❌') {
  * @param {Array} repos - Array of repository objects
  * @param {string} checkName - Name of the check being performed
  * @param {Function} validationFn - Function that returns issues or a promise of issues for a repository
- * @param {string} icon - Icon to display for failures (default: '❌')
+ * @param {number} concurrency - Maximum number of validations to run at the same time
  */
-async function runAudit(core, repos, checkName, validationFn, icon = '❌') {
+async function runAudit(core, repos, checkName, validationFn, concurrency = maxConcurrentReads) {
   const failures = [];
 
   console.log(`=== Checking ${checkName} ===\n`);
 
-  for (const repo of repos) {
-    const issues = await validationFn(repo);
-
+  const results = await mapConcurrent(repos, concurrency, async repo => ({
+    repo, issues: await validationFn(repo)
+  }));
+  for (const { repo, issues } of results) {
     if (issues.length > 0) {
       failures.push({
         repo: repo.name,
@@ -202,7 +207,7 @@ async function runAudit(core, repos, checkName, validationFn, icon = '❌') {
     }
   }
 
-  reportFailures(core, checkName, failures, icon);
+  reportFailures(core, checkName, failures);
 }
 
 const forkPrApprovalRoute = '/repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval';
@@ -586,7 +591,8 @@ async function auditRepositories({ github, context, core }) {
     if (forkPrApproval !== 'disabled') {
       const activePublicRepos = discovered.filter(repo => !repo.archived && repo.visibility === 'public');
       await runAudit(core, activePublicRepos, 'Fork Pull Request Approval',
-        repo => validateForkPrApproval(github, githubOrg, repo, forkPrApproval, enforceForkPrApproval));
+        repo => validateForkPrApproval(github, githubOrg, repo, forkPrApproval, enforceForkPrApproval),
+        enforceForkPrApproval ? 1 : maxConcurrentReads);
     }
     repositories = await fetchDetailedRepositories(github, githubOrg, discovered);
   } catch (error) {
