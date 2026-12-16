@@ -45,13 +45,20 @@ function validateDescription(repo, allowEmptyDescription = false) {
 /**
  * Validate repository settings
  * @param {Object} repo - Repository object
+ * @param {boolean} isMirror - Whether a configured mirror topic matches the repository
  * @returns {Array} Array of issue strings
  */
-function validateSettings(repo) {
+function validateSettings(repo, isMirror) {
   const issues = [];
 
-  // Ensure issues are enabled
-  if (!repo.has_issues) {
+  if (isMirror) {
+    if (repo.has_issues !== false) {
+      issues.push('Issues should be disabled for mirrors');
+    }
+    if (repo.has_pull_requests !== false) {
+      issues.push('Pull requests should be disabled for mirrors');
+    }
+  } else if (!repo.has_issues) {
     issues.push('Issues are disabled');
   }
 
@@ -302,7 +309,7 @@ async function checkReadmeExists(github, owner, repo) {
  * @returns {Promise<boolean>} Whether LICENSE exists
  */
 async function checkLicenseExists(github, owner, repo) {
-  const licenseVariants = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'COPYING', 'COPYING.md'];
+  const licenseVariants = ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENSE.TXT', 'COPYING', 'COPYING.md'];
   const licenseLocations = ['', '.github/', 'docs/'];
 
   for (const location of licenseLocations) {
@@ -411,6 +418,8 @@ async function fetchRepositoryDetails(github, owner, repo, orgCommunityHealth, o
       description: fullRepo.description || '',
       html_url: fullRepo.html_url,
       has_issues: fullRepo.has_issues,
+      has_pull_requests: fullRepo.has_pull_requests,
+      topics: fullRepo.topics ?? [],
       has_wiki: fullRepo.has_wiki,
       has_pages: fullRepo.has_pages,
       allow_merge_commit: fullRepo.allow_merge_commit,
@@ -577,6 +586,12 @@ async function auditOwner(github, core, { owner: githubOrg, repositoryNames }, f
     ? orgDiscussionsRepo.split('/')
     : [githubOrg, orgDiscussionsRepo];
   const checkCommunityFiles = process.env.INPUT_CHECK_COMMUNITY_FILES.toLowerCase() === 'true';
+  const checkMirrorCommunityFiles = process.env.INPUT_CHECK_MIRROR_COMMUNITY_FILES?.toLowerCase() !== 'false';
+  const mirrorTopics = new Set((process.env.INPUT_MIRROR_TOPICS ?? '')
+    .split(',')
+    .map(topic => topic.trim().toLowerCase())
+    .filter(Boolean));
+  const isMirror = repo => repo.topics.some(topic => mirrorTopics.has(topic));
   const checkReadme = process.env.INPUT_CHECK_README.toLowerCase() === 'true';
   const checkLicense = process.env.INPUT_CHECK_LICENSE.toLowerCase() === 'true';
   const checkCodeOfConduct = process.env.INPUT_CHECK_CODE_OF_CONDUCT.toLowerCase() === 'true';
@@ -611,7 +626,7 @@ async function auditOwner(github, core, { owner: githubOrg, repositoryNames }, f
   }
 
   if (checkSettings) {
-    await runAudit(core, repositories, 'Settings', validateSettings);
+    await runAudit(core, repositories, 'Settings', repo => validateSettings(repo, isMirror(repo)));
   }
 
   if (checkMergeTypes) {
@@ -624,7 +639,9 @@ async function auditOwner(github, core, { owner: githubOrg, repositoryNames }, f
   }
 
   if (checkCommunityFiles) {
-    await runAudit(core, repositories, 'Community Health Files', (repo) => validateCommunityFiles(repo, checkReadme, checkLicense, checkCodeOfConduct, checkContributing, checkSecurity, checkSponsors));
+    const communityRepos = checkMirrorCommunityFiles ? repositories : repositories.filter(repo => !isMirror(repo));
+    await runAudit(core, communityRepos, 'Community Health Files', repo =>
+      validateCommunityFiles(repo, checkReadme, checkLicense, checkCodeOfConduct, checkContributing, checkSecurity, checkSponsors));
   }
 }
 

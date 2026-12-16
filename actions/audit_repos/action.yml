@@ -56,6 +56,10 @@ inputs:
     description: 'Run the merge types validation check.'
     required: false
     default: 'true'
+  checkMirrorCommunityFiles:
+    description: 'Include repositories matching mirrorTopics in the community health checks.'
+    required: false
+    default: 'true'
   checkReadme:
     description: 'Check if README exists.'
     required: false
@@ -96,6 +100,10 @@ inputs:
     description: 'Include private repositories in the audit.'
     required: false
     default: 'false'
+  mirrorTopics:
+    description: 'Comma-separated topics for mirrors that require Issues and Pull Requests to be disabled.'
+    required: false
+    default: ''
   orgDiscussionsRepo:
     description: 'Discussions repository. Use owner/repo to scope the org-wide discussions audit to one owner.'
     required: false
@@ -136,6 +144,8 @@ runs:
         INPUT_CHECK_DISCUSSIONS: ${{ inputs.checkDiscussions }}
         INPUT_ORG_DISCUSSIONS_REPO: ${{ inputs.orgDiscussionsRepo }}
         INPUT_CHECK_COMMUNITY_FILES: ${{ inputs.checkCommunityFiles }}
+        INPUT_CHECK_MIRROR_COMMUNITY_FILES: ${{ inputs.checkMirrorCommunityFiles }}
+        INPUT_MIRROR_TOPICS: ${{ inputs.mirrorTopics }}
         INPUT_CHECK_README: ${{ inputs.checkReadme }}
         INPUT_CHECK_LICENSE: ${{ inputs.checkLicense }}
         INPUT_CHECK_CODE_OF_CONDUCT: ${{ inputs.checkCodeOfConduct }}
