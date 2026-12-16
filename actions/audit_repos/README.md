@@ -92,6 +92,7 @@ steps:
 | checkDiscussions      | Run discussions validation. Options: `disabled`, `org`, `repo`.                 | `disabled` | `false`  |
 | checkLicense          | Check if LICENSE exists.                                                        | `true`     | `false`  |
 | checkMergeTypes       | Run the merge types validation check.                                           | `true`     | `false`  |
+| checkMirrorCommunityFiles | Include repositories matching `mirrorTopics` in the community health checks. | `true`     | `false`  |
 | checkReadme           | Check if README exists.                                                         | `true`     | `false`  |
 | checkSecurity         | Check if SECURITY policy exists.                                                | `true`     | `false`  |
 | checkSettings         | Run the repository settings validation check.                                   | `true`     | `false`  |
@@ -103,6 +104,7 @@ steps:
 | includeArchived       | Include archived repositories in the audit.                                     | `false`    | `false`  |
 | includeForked         | Include forked repositories in the audit.                                       | `true`     | `false`  |
 | includePrivate        | Include private repositories in the audit.                                      | `false`    | `false`  |
+| mirrorTopics          | Comma-separated repository topics that identify mirrors.                        |            | `false`  |
 | orgDiscussionsRepo    | Discussions repository. Use `owner/repo` to scope the org check to that owner.  | `.github`  | `false`  |
 | organizationsFile    | Path to a JSON array of organization names in the checked-out repository.       |            | `false`  |
 | repositories         | Comma-separated list of exact `owner/repo` targets.                             |            | `false`  |
@@ -128,7 +130,11 @@ repositories that do have descriptions.
 
 ### Repository Settings
 
-- Ensures issues are enabled
+The settings check expects Issues to be enabled. Repositories with any of the topics in `mirrorTopics`
+must have both Issues and Pull Requests disabled. For example, set `mirrorTopics: gitlab-mirror, bitbucket-mirror`
+to apply the mirror policy to those topics.
+
+Set `checkMirrorCommunityFiles: false` to omit matching mirrors from the community health checks.
 
 ### Fork Pull Request Workflow Approvals
 
@@ -179,8 +185,8 @@ Checks for the presence of community health files:
 Each file check can be individually enabled/disabled.
 
 > [!NOTE]
-> Community health metrics are not available for forked repositories via the GitHub API, so forks will skip these
-> checks and default to passing.
+> GitHub's community health metrics are unavailable for forks. The action checks forks directly for README and
+> license files, including `LICENSE.TXT`, and uses organization defaults for community policy files.
 
 > [!NOTE]
 > FUNDING.yml is checked at both the repository level and organization level. If your organization has a `.github`

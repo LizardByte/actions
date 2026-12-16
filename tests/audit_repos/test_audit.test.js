@@ -165,6 +165,8 @@ beforeEach(() => {
   process.env.INPUT_CHECK_DISCUSSIONS = 'off';
   process.env.INPUT_ORG_DISCUSSIONS_REPO = '.github';
   process.env.INPUT_CHECK_COMMUNITY_FILES = 'false';
+  delete process.env.INPUT_CHECK_MIRROR_COMMUNITY_FILES;
+  delete process.env.INPUT_MIRROR_TOPICS;
   process.env.INPUT_CHECK_README = 'false';
   process.env.INPUT_CHECK_LICENSE = 'false';
   process.env.INPUT_CHECK_CODE_OF_CONDUCT = 'false';
@@ -241,6 +243,56 @@ describe('Audit Repositories', () => {
       setupStandardMocks({ has_issues: false });
       await expectAuditFailure('Issues are disabled');
     });
+  });
+
+  describe('Mirror repository policy', () => {
+    beforeEach(() => {
+      process.env.INPUT_MIRROR_TOPICS = ' gitlab-mirror, BITBUCKET-MIRROR ';
+      process.env.INPUT_CHECK_SETTINGS = 'true';
+    });
+
+    test('accepts disabled Issues and Pull Requests on a matching mirror', async () => {
+      setupStandardMocks({ topics: ['bitbucket-mirror'], has_issues: false, has_pull_requests: false });
+
+      await expectAuditSuccess('Settings');
+    });
+
+    test('reports both enabled features on a matching mirror', async () => {
+      setupStandardMocks({ topics: ['gitlab-mirror'], has_issues: true, has_pull_requests: true });
+
+      await expectAuditFailure('Issues should be disabled for mirrors');
+
+      expect(consoleOutput.join('\n')).toContain('Pull requests should be disabled for mirrors');
+    });
+
+    test('requires disabled Issues even when Pull Requests are already disabled', async () => {
+      setupStandardMocks({ topics: ['gitlab-mirror'], has_issues: true, has_pull_requests: false });
+
+      await expectAuditFailure('Issues should be disabled for mirrors');
+
+      expect(consoleOutput.join('\n')).not.toContain('Pull requests should be disabled for mirrors');
+    });
+
+    test.each([['true', 2], ['false', 1]])(
+      'checks community files for mirrors when checkMirrorCommunityFiles is %s', async (checkMirrors, failures) => {
+        process.env.INPUT_CHECK_COMMUNITY_FILES = 'true';
+        process.env.INPUT_CHECK_MIRROR_COMMUNITY_FILES = checkMirrors;
+        process.env.INPUT_CHECK_README = 'true';
+        setupFilteringMocks(['mirror', 'project'].map(name => createRepoListItem({ name })));
+        mockGithub.rest.repos.get
+          .mockResolvedValueOnce({ data: createRepoData({
+            name: 'mirror', topics: ['gitlab-mirror'], has_issues: false, has_pull_requests: false
+          }) })
+          .mockResolvedValueOnce({ data: createRepoData({ name: 'project', topics: ['project'] }) });
+        mockGithub.rest.repos.getCommunityProfileMetrics.mockResolvedValue({ data: { files: { readme: null } } });
+
+        await expectAuditFailure('Missing README file');
+
+        expect(mockCore.setFailed).toHaveBeenCalledTimes(1);
+        expect(mockCore.setFailed).toHaveBeenCalledWith(expect.stringContaining(
+          `${failures} Community Health Files check(s) failed`));
+      }
+    );
   });
 
   describe('Fork Pull Request Workflow Approvals', () => {
@@ -763,6 +815,21 @@ describe('Audit Repositories', () => {
       });
 
       await expectAuditFailure('Missing LICENSE file');
+    });
+
+    test('accepts LICENSE.TXT on a fork', async () => {
+      setupForkedRepoMocks('extract-xiso');
+      const notFound = Object.assign(new Error('Not Found'), { status: 404 });
+      mockGithub.rest.repos.getContent.mockImplementation(({ repo, path }) => {
+        if (repo === 'extract-xiso' && ['README.md', 'LICENSE.TXT'].includes(path)) {
+          return Promise.resolve({ data: {} });
+        }
+        return Promise.reject(notFound);
+      });
+
+      await expectAuditSuccess('Community Health Files');
+
+      expect(mockGithub.rest.repos.getContent).toHaveBeenCalledWith(expect.objectContaining({ path: 'LICENSE.TXT' }));
     });
   });
 
