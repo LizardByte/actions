@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pygobject", marker = "sys_platform == 'linux'", specifier = "==3.58.1" }]
+requires-dist = [{ name = "pygobject", marker = "sys_platform == 'linux'", specifier = "==3.58.2" }]
 
 [[package]]
 name = "pycairo"
@@ -21,9 +21,9 @@ sdist = { url = "https://files.pythonhosted.org/packages/bb/5e/19ab2572981a996ce
 
 [[package]]
 name = "pygobject"
-version = "3.58.1"
+version = "3.58.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pycairo" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/65/1e/d590f82e14db75945b03f6b63e0f19662e0340babd8f574fdb1bb5a015e2/pygobject-3.58.1.tar.gz", hash = "sha256:4c80598ade17fbaa7798e01a25d0bf29ce109740786026a074c5c62bb3e79d23", size = 1408671, upload-time = "2026-10-09T11:29:48.929Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1b/88/24aad4769bf866b5c408963912bfe79ddc9455c99c6489eb7ee2c17380bf/pygobject-3.58.2.tar.gz", hash = "sha256:8247a76cf09b259e604d2d57320aecd5f4e904c20ce85604030f8678e3ea49e9", size = 1409828, upload-time = "2026-12-16T12:25:46.873Z" }
