@@ -357,6 +357,10 @@ describe('main', () => {
     opensuse: [
       {name: '15.6', slug: '15.6'},
     ],
+    pop: [
+      {name: '22.04 Jammy Jellyfish', slug: 'jammy'},
+      {name: 'Any Version', slug: 'any-version'},
+    ],
     ubuntu: [
       {name: '22.04 LTS Jammy Jellyfish', slug: 'jammy'},
     ],
@@ -377,7 +381,7 @@ describe('main', () => {
       fetchImpl: createFetch(distributions),
     });
 
-    expect(result).toMatchObject({plannedCount: 4, publishedCount: 0, skippedCount: 2});
+    expect(result).toMatchObject({plannedCount: 5, publishedCount: 0, skippedCount: 2});
     expect(result.packagePlan).toEqual([
       {distro: 'fedora', filename: 'HelloWorld-1.2.3-1.fc44.x86_64.rpm', format: 'rpm', release: '44'},
       {distro: 'ubuntu', filename: 'helloworld_1.2.3-1+ubuntu22.04_amd64.deb', format: 'deb', release: 'jammy'},
@@ -388,6 +392,7 @@ describe('main', () => {
         release: 'v3.24',
       },
       {distro: 'linuxmint', filename: 'helloworld_1.2.3-1+ubuntu22.04_amd64.deb', format: 'deb', release: 'vanessa'},
+      {distro: 'pop', filename: 'helloworld_1.2.3-1+ubuntu22.04_amd64.deb', format: 'deb', release: 'jammy'},
     ]);
     expect(execFileSyncImpl).not.toHaveBeenCalled();
     expect(consoleMocks.consoleOutput).toContain(
@@ -396,7 +401,7 @@ describe('main', () => {
     expect(consoleMocks.consoleOutput).toContain(
       '::warning::Skipping HelloWorld-1.2.3-1.fc45.aarch64.rpm; Cloudsmith does not yet support fedora/45.',
     );
-    expect(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8')).toContain('planned_count=4\n');
+    expect(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8')).toContain('planned_count=5\n');
   });
 
   test('publishes resolved packages with default upload options', async () => {
@@ -410,7 +415,7 @@ describe('main', () => {
 
     const result = await main({env, execFileSyncImpl, fetchImpl: createFetch(distributions)});
 
-    expect(result).toMatchObject({plannedCount: 2, publishedCount: 2, skippedCount: 0});
+    expect(result).toMatchObject({plannedCount: 3, publishedCount: 3, skippedCount: 0});
     expect(execFileSyncImpl).toHaveBeenCalledWith(
       'cloudsmith',
       ['push', 'deb', 'example-workspace/beta/ubuntu/jammy', packagePath],
@@ -421,6 +426,57 @@ describe('main', () => {
       ['push', 'deb', 'example-workspace/beta/linuxmint/vanessa', packagePath],
       {stdio: 'inherit'},
     );
+    expect(execFileSyncImpl).toHaveBeenCalledWith(
+      'cloudsmith',
+      ['push', 'deb', 'example-workspace/beta/pop/jammy', packagePath],
+      {stdio: 'inherit'},
+    );
+  });
+
+  test('reuses only matching Ubuntu DEBs for Pop!_OS and looks up its catalog once', async () => {
+    writePackage('sunshine_1.2.3-1+ubuntu22.04_amd64.deb');
+    writePackage('sunshine-ubuntu-jammy-arm64.deb');
+    writePackage('sunshine-ubuntu-24.04-amd64.deb');
+    writePackage('sunshine-debian-trixie-amd64.deb');
+    const fetchImpl = createFetch({
+      ...distributions,
+      ubuntu: [...distributions.ubuntu, {name: '24.04 Noble Numbat', slug: 'noble'}],
+      pop: [...distributions.pop, {name: '24.04', slug: 'different'}, {slug: 'trixie'}],
+    });
+    const env = createEnvironment({INPUT_API_HOST: 'https://api.example.test/v1/'});
+
+    const result = await main({env, fetchImpl});
+
+    expect(result.packagePlan.filter(({distro}) => distro === 'pop')).toEqual([
+      {distro: 'pop', filename: 'sunshine-ubuntu-jammy-arm64.deb', format: 'deb', release: 'jammy'},
+      {distro: 'pop', filename: 'sunshine_1.2.3-1+ubuntu22.04_amd64.deb', format: 'deb', release: 'jammy'},
+    ]);
+    expect(result.skippedCount).toBe(0);
+    const popLookups = fetchImpl.mock.calls.filter(([url]) => url.endsWith('/distros/pop/'));
+    expect(popLookups).toEqual([['https://api.example.test/v1/distros/pop/']]);
+  });
+
+  test('does not copy a generic Ubuntu package to every Pop!_OS release', async () => {
+    writePackage('sunshine-ubuntu-any-amd64.deb');
+    const fetchImpl = createFetch({
+      ...distributions,
+      ubuntu: [{name: 'Any Version', slug: 'any-version'}],
+    });
+
+    const result = await main({env: createEnvironment(), fetchImpl});
+
+    expect(result.packagePlan.map(({distro}) => distro)).toEqual(['ubuntu']);
+  });
+
+  test('does not start uploads if the Pop!_OS catalog lookup fails', async () => {
+    writePackage('sunshine-ubuntu-22.04-amd64.deb');
+    const execFileSyncImpl = jest.fn();
+    const fetchImpl = createFetch({...distributions, pop: new Error('503')});
+
+    await expect(main({
+      env: createEnvironment({INPUT_DRY_RUN: 'false'}), execFileSyncImpl, fetchImpl,
+    })).rejects.toThrow('Cloudsmith distribution lookup failed for pop: HTTP 503.');
+    expect(execFileSyncImpl).not.toHaveBeenCalled();
   });
 
   test('starts unique distribution lookups together and keeps their results associated', async () => {
@@ -491,6 +547,7 @@ describe('main', () => {
 
     expect(result.packagePlan.map(({distro, release}) => `${distro}/${release}`)).toEqual(['debian/trixie']);
     expect(fetchImpl).toHaveBeenCalledWith('https://api.cloudsmith.io/v1/distros/linuxmint/');
+    expect(fetchImpl).not.toHaveBeenCalledWith('https://api.cloudsmith.io/v1/distros/pop/');
   });
 
   test('rejects unmatched filenames in strict mode', async () => {

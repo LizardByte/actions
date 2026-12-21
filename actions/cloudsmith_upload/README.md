@@ -97,6 +97,11 @@ For example, Mint 22's `wilma` configuration names Ubuntu `noble` as its base, s
 is reused; no separate Mint package is built. Mint releases without a matching official configuration or available
 base package are skipped.
 
+For Pop!_OS, the action reuses an Ubuntu DEB when the resolved Ubuntu codename also appears in
+[Cloudsmith's Pop!_OS catalog](https://api.cloudsmith.io/v1/distros/pop/). For example, Pop!_OS 22.04 uses
+`pop/jammy`, so the action uploads the same file to both `ubuntu/jammy` and `pop/jammy`. If the codename is
+missing, the Ubuntu upload still goes ahead. The action never falls back to `pop/any-version`.
+
 An unrecognized APK, DEB, or RPM filename fails the action by default so a newly introduced naming convention cannot
 silently go unpublished.
 

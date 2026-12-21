@@ -374,6 +374,26 @@ function linuxMintTargets(plan, mintBases) {
 }
 
 /**
+ * Reuse Ubuntu DEBs for Pop!_OS releases with the same Cloudsmith codename.
+ *
+ * @param {object[]} plan Resolved upload targets.
+ * @param {string} apiHost Cloudsmith API host.
+ * @param {Function} fetchImpl Fetch implementation.
+ * @returns {Promise<object[]>} Additional Pop!_OS upload targets.
+ */
+async function popOsTargets(plan, apiHost, fetchImpl) {
+  const ubuntu = plan.filter((target) => target.format === 'deb' && target.distro === 'ubuntu');
+  if (ubuntu.length === 0) {
+    return [];
+  }
+
+  const versions = await fetchDistributionVersions(apiHost, 'pop', fetchImpl);
+  const releases = new Set(versions.map(({slug}) => slug));
+  return ubuntu.filter(({release}) => release !== 'any-version' && releases.has(release))
+    .map((target) => ({...target, distro: 'pop'}));
+}
+
+/**
  * Enforce unsupported-release handling and report skipped packages.
  *
  * @param {object[]} unsupported Unsupported package targets.
@@ -435,9 +455,12 @@ async function main(dependencies = {}) {
   handleUnsupportedPackages(unsupported, options.skipUnsupported);
 
   if (plan.some((target) => target.format === 'deb')) {
-    const mintVersions = await fetchDistributionVersions(options.apiHost, 'linuxmint', fetchImpl);
+    const [mintVersions, popTargets] = await Promise.all([
+      fetchDistributionVersions(options.apiHost, 'linuxmint', fetchImpl),
+      popOsTargets(plan, options.apiHost, fetchImpl),
+    ]);
     const mintBases = await fetchLinuxMintBases(mintVersions, fetchImpl);
-    plan.push(...linuxMintTargets(plan, mintBases));
+    plan.push(...linuxMintTargets(plan, mintBases), ...popTargets);
   }
 
   if (plan.length === 0 && options.failOnNoPackages) {
