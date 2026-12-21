@@ -1,16 +1,15 @@
 #!/bin/bash
 
-# Create a dummy binary file to simulate with virustotal scan
+set -euo pipefail
 
-# Create output directory if it doesn't exist
 mkdir -p dist
 
-# Create a simple dummy executable
-cat > dist/dummy-binary << 'EOF'
+# Give each matrix job and retry distinct file contents for VirusTotal.
+fixture_id=$(uuidgen)
+cat > dist/dummy-binary <<EOF
 #!/bin/bash
+# Test fixture ${fixture_id}
 echo "This is a dummy binary for VirusTotal testing"
-echo "${GITHUB_JOB}-${GITHUB_RUN_ID}
-exit 0
 EOF
 
 # Make it executable
