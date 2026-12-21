@@ -89,13 +89,15 @@ releases are also checked against that catalog. By default, a correctly recogniz
 does not yet support is skipped with a warning. It will begin uploading automatically once the release appears in
 Cloudsmith.
 
-A DEB is also uploaded to Linux Mint releases built on the same Ubuntu or Debian base. The action gets release slugs
-from Cloudsmith's live Mint catalog and reads each release's `base_codename` from
-[Linux Mint's software-sources configuration](https://github.com/linuxmint/mintsources/tree/master/usr/share/mintsources).
-For example, Mint 22's `wilma` configuration names Ubuntu `noble` as its base, so an Ubuntu 24.04 package goes to both
-`ubuntu/noble` and `linuxmint/wilma`. Cloudsmith's setup script routes Mint 22.3 to `linuxmint/wilma`. The same DEB file
-is reused; no separate Mint package is built. Mint releases without a matching official configuration or available
-base package are skipped.
+Each DEB is published only to the Debian or Ubuntu release identified by its filename. For example, a package
+named `helloworld-ubuntu-24.04-amd64.deb` goes to `ubuntu/noble`. The action no longer publishes additional copies
+to Linux Mint.
+
+On a compatible derivative, use [Cloudsmith's setup overrides](https://docs.cloudsmith.com/formats/debian-repository)
+to select the base distribution and codename at install time. For example, a system with `UBUNTU_CODENAME=noble`
+in `/etc/os-release` can use `sudo distro=ubuntu codename=noble bash` in the setup pipeline. For a Debian base,
+use `distro=debian` and the value of `DEBIAN_CODENAME` when present. Users of an existing Mint source need to
+rerun setup for the same repository with the base distribution selected to receive future updates.
 
 An unrecognized APK, DEB, or RPM filename fails the action by default so a newly introduced naming convention cannot
 silently go unpublished.
