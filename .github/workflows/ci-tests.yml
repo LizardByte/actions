@@ -138,6 +138,7 @@ jobs:
       - name: Test with pytest
         id: pytest
         env:
+          DEFAULT_PYTHON_VERSION: ${{ steps.setup-python.outputs.python-version }}
           INPUT_GITHUB_TOKEN: ${{ github.actor == 'dependabot[bot]' && secrets.GH_BOT_TOKEN || secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
