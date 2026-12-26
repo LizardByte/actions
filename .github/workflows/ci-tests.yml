@@ -78,8 +78,6 @@ jobs:
     permissions:
       contents: write  # write is required for release_setup
     runs-on: ${{ matrix.runner }}
-    env:
-      DEFAULT_PYTHON_VERSION: '3.14'
     strategy:
       fail-fast: false
       matrix:
@@ -95,7 +93,7 @@ jobs:
         id: setup-python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: ${{ env.DEFAULT_PYTHON_VERSION }}
+          python-version: '3.14'
 
       - name: Setup uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
